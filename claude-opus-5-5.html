@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Christmas Tree at Night</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #040816; }
+  canvas { position: fixed; left: 0; top: 0; display: block; }
+  #countdown {
+    position: fixed; left: 0; right: 0; top: 80%;
+    transform: translateY(-50%);
+    text-align: center; pointer-events: none; user-select: none;
+  }
+  #days {
+    font: 600 clamp(44px, 9.5vh, 104px)/1 Georgia, 'Times New Roman', serif;
+    color: #ffe9b8;
+    text-shadow: 0 0 22px rgba(255, 190, 90, .65), 0 0 4px rgba(255, 230, 170, .9), 0 3px 10px rgba(0, 0, 0, .85);
+  }
+  #days.xmas { font-size: clamp(30px, 7vw, 84px); }
+  #label {
+    margin-top: .55em; padding-left: .3em;
+    font: 500 clamp(11px, 1.9vh, 17px)/1.2 system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    letter-spacing: .3em; text-transform: uppercase; color: #d6e6ff;
+    text-shadow: 0 0 12px rgba(120, 170, 255, .55), 0 1px 5px rgba(0, 0, 0, .9);
+  }
+</style>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<div id="countdown" role="status" aria-live="polite">
+  <div id="days">&nbsp;</div>
+  <div id="label">days until 25 December</div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('scene');
+  const ctx = canvas.getContext('2d');
+  const box = document.getElementById('countdown');
+  const elDays = document.getElementById('days');
+  const elLabel = document.getElementById('label');
+
+  const TAU = Math.PI * 2;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+
+  /* ================= Settings ================= */
+  const TILT = 0.17;          // camera looks slightly down at the tree
+  const CAM = 2.7;            // camera distance, in tree heights
+  const SPIN = 0.2;           // tree rotation speed (radians per second)
+  const TURNS = 6.5;          // turns of the light spiral
+  const LIGHT_COUNT = 120;
+  const TINSEL_COUNT = 420;
+  const LIGHT_RGB = [[255, 64, 64], [255, 196, 60], [70, 150, 255], [255, 105, 210], [255, 238, 205]];
+  const GLYPHS = '{}()[]<>;:=+*/\\|&#$%01~^!?'.split('');
+  const LEVELS = 10, ROW_FROST = 10, ROW_BARK = 11, CELL = 40, FONT = 24;
+  const COLW = 3;             // width of one snow-pile column, px
+
+  /* ================= Sprites, all drawn by code ================= */
+  function radialSprite(size, stops) {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const g = c.getContext('2d');
+    const grd = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    for (const [o, col] of stops) grd.addColorStop(o, col);
+    g.fillStyle = grd;
+    g.fillRect(0, 0, size, size);
+    return c;
+  }
+  const bulbSprites = LIGHT_RGB.map(c => radialSprite(64, [[0, 'rgba(255,255,255,1)'], [0.18, rgba(c, 1)], [0.45, rgba(c, 0.35)], [1, rgba(c, 0)]]));
+  const haloSprites = LIGHT_RGB.map(c => radialSprite(128, [[0, rgba(c, 0.9)], [0.12, rgba(c, 0.5)], [0.4, rgba(c, 0.12)], [1, rgba(c, 0)]]));
+  const snowSprite = radialSprite(32, [[0, 'rgba(255,255,255,1)'], [0.35, 'rgba(240,246,255,0.85)'], [1, 'rgba(220,235,255,0)']]);
+  const goldSprite = radialSprite(16, [[0, 'rgba(255,245,200,1)'], [0.4, 'rgba(255,200,90,0.7)'], [1, 'rgba(255,180,60,0)']]);
+  const starHalo = radialSprite(256, [[0, 'rgba(255,250,225,0.95)'], [0.08, 'rgba(255,220,130,0.6)'], [0.3, 'rgba(255,190,80,0.18)'], [1, 'rgba(255,170,60,0)']]);
+  const sparkSprite = radialSprite(128, [[0, 'rgba(255,255,255,1)'], [0.15, 'rgba(255,245,215,0.75)'], [0.5, 'rgba(255,220,150,0.15)'], [1, 'rgba(255,200,120,0)']]);
+
+  // Glyph atlas: every code character in several shades of green, frost and bark.
+  const atlas = document.createElement('canvas');
+  (function buildAtlas() {
+    atlas.width = CELL * GLYPHS.length;
+    atlas.height = CELL * (LEVELS + 3);
+    const a = atlas.getContext('2d');
+    a.textAlign = 'center';
+    a.textBaseline = 'middle';
+    a.font = `bold ${FONT}px ui-monospace, Menlo, Consolas, 'Courier New', monospace`;
+    const rows = [];
+    for (let l = 0; l < LEVELS; l++) {
+      const k = l / (LEVELS - 1);
+      const hue = 152 - 22 * k, sat = 50 + 40 * k, lig = 13 + 55 * k;
+      rows.push([`hsl(${hue},${sat}%,${lig}%)`, `hsla(${hue},100%,${lig + 5}%,${0.2 + 0.6 * k})`, 2 + 6 * k]);
+    }
+    rows.push(['hsl(195,80%,92%)', 'rgba(190,235,255,0.9)', 8]);   // frost
+    rows.push(['hsl(24,45%,20%)', 'rgba(0,0,0,0)', 0]);              // bark in shade
+    rows.push(['hsl(28,55%,36%)', 'rgba(255,170,90,0.25)', 3]);      // bark, lit
+    rows.forEach(([fill, glow, blur], r) => {
+      a.fillStyle = fill;
+      a.shadowColor = glow;
+      a.shadowBlur = blur;
+      GLYPHS.forEach((ch, g) => a.fillText(ch, g * CELL + CELL / 2, r * CELL + CELL / 2 + 1));
+    });
+  })();
+
+  /* ================= Tree geometry (unit space: base y=0, top y=1) ================= */
+  const silhouette = y => 0.40 * Math.pow(Math.max(0, 1 - y), 0.95) + 0.006;
+  function spiral(s, k) {
+    const y = 0.06 + s * 0.86;
+    const r = (silhouette(y) * 0.9 + 0.012) * k;
+    const a = s * TURNS * TAU;
+    return [Math.cos(a) * r, y, Math.sin(a) * r];
+  }
+
+  let items = [];   // everything that is depth-sorted: glyphs, tinsel, bulbs
+  let lights = [];
+  const glyph = () => (Math.random() * GLYPHS.length) | 0;
+
+  function buildTree(density) {
+    items = [];
+    lights = [];
+    const NB = Math.round(280 * density);
+    const ys = [];
+    while (ys.length < NB) {
+      const y = rnd(0.075, 0.965);
+      if (Math.random() < Math.pow(1 - y, 0.75) + 0.06) ys.push(y);
+    }
+    ys.sort((a, b) => a - b);
+    const GA = Math.PI * (3 - Math.sqrt(5));
+    const TIERS = 8;
+    for (let i = 0; i < NB; i++) {
+      const yb = ys[i];
+      const ang = i * GA + rnd(-0.25, 0.25);
+      const tf = (yb * TIERS) % 1;
+      const L = silhouette(yb) * (0.68 + 0.32 * Math.pow(1 - tf, 1.5)) * rnd(0.86, 1.06);
+      const n = Math.max(2, Math.round(L * 50 + 1));
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      for (let j = 0; j < n; j++) {
+        const t = (j + Math.random()) / n;
+        const d = 0.01 + L * t;
+        const jit = 0.01 + 0.028 * t;
+        const y = Math.max(0.005, yb + L * (0.15 * t - 0.40 * t * t) + rnd(-jit, jit) * 0.6);
+        items.push({
+          k: 0, x: ca * d + rnd(-jit, jit), y, z: sa * d + rnd(-jit, jit), g: glyph(),
+          shade: (0.28 + 0.72 * Math.pow(t, 0.8)) * rnd(0.78, 1.12),
+          size: rnd(0.75, 1.2), frost: t > 0.55 && Math.random() < 0.025, bark: false,
+          sx: 0, sy: 0, f: 1, zt: 0, zr: 0
+        });
+      }
+    }
+    for (let j = 0; j < 14; j++) {      // leader up to the star
+      items.push({ k: 0, x: rnd(-0.008, 0.008), y: 0.9 + j * 0.0075, z: rnd(-0.008, 0.008), g: glyph(),
+        shade: rnd(0.7, 1), size: rnd(0.7, 0.95), frost: false, bark: false, sx: 0, sy: 0, f: 1, zt: 0, zr: 0 });
+    }
+    for (let j = 0; j < 70; j++) {      // trunk
+      const a = rnd(0, TAU);
+      items.push({ k: 0, x: Math.cos(a) * 0.024, y: rnd(0, 0.15), z: Math.sin(a) * 0.024, g: glyph(),
+        shade: 1, size: rnd(0.8, 1.05), frost: false, bark: true, sx: 0, sy: 0, f: 1, zt: 0, zr: 0 });
+    }
+    for (let i = 0; i < TINSEL_COUNT; i++) {
+      const s = i / (TINSEL_COUNT - 1);
+      const [x, y, z] = spiral(s, 0.99);
+      items.push({ k: 1, x, y, z, s, sx: 0, sy: 0, f: 1, zt: 0, zr: 0 });
+    }
+    for (let i = 0; i < LIGHT_COUNT; i++) {
+      const s = (i + 0.5) / LIGHT_COUNT;
+      const [x, y, z] = spiral(s, 1);
+      const L = { k: 2, x, y, z, s, c: i % LIGHT_RGB.length, ph: rnd(0, TAU), sp: rnd(1.2, 3.4), b: 0, sx: 0, sy: 0, f: 1, zt: 0, zr: 0 };
+      items.push(L);
+      lights.push(L);
+    }
+  }
+
+  /* ================= Projection ================= */
+  let W = 0, H = 0, dpr = 1, cx = 0, cy = 0, treeH = 100, groundY = 0, horizonY = 0, pileMax = 0;
+  let rot = 0, cr = 1, sr = 0;
+  const ct = Math.cos(TILT), st = Math.sin(TILT);
+
+  function proj(p) {
+    const xr = p.x * cr + p.z * sr;
+    const zr = -p.x * sr + p.z * cr;
+    const yc = p.y - 0.5;
+    const yt = yc * ct + zr * st;
+    const zt = -yc * st + zr * ct;
+    const f = CAM / (CAM + zt);
+    p.sx = cx + xr * treeH * f;
+    p.sy = cy - yt * treeH * f;
+    p.f = f; p.zt = zt; p.zr = zr;
+  }
+  const tmpP = { x: 0, y: 0, z: 0, sx: 0, sy: 0, f: 1, zt: 0, zr: 0 };
+  function projAt(x, y, z) { tmpP.x = x; tmpP.y = y; tmpP.z = z; proj(tmpP); return tmpP; }
+  function toView(x, y, z, o) {
+    const xr = x * cr + z * sr, zr = -x * sr + z * cr, yc = y - 0.5;
+    o[0] = xr; o[1] = yc * ct + zr * st; o[2] = -yc * st + zr * ct;
+    return o;
+  }
+  function toScreen(o) {
+    const f = CAM / (CAM + o[2]);
+    return [cx + o[0] * treeH * f, cy - o[1] * treeH * f, f];
+  }
+
+  /* ================= Lights & the climbing spark ================= */
+  let flare = 0, sparkHead = 2, prevHead = 2;
+  function updateLights(t) {
+    const P = 7.5, climb = 5.2, u = t % P;
+    const head = u < climb ? u / climb : 2;
+    if (prevHead <= 1 && head > 1) flare = 1;      // spark reached the star
+    prevHead = head;
+    sparkHead = head;
+    for (const L of lights) {
+      const tw = 0.5 + 0.5 * Math.sin(t * L.sp + L.ph);
+      const run = Math.pow(0.5 + 0.5 * Math.sin(TAU * (L.s * 3 - t * 0.28)), 4); // waves climbing up
+      let sp = 0;
+      if (head <= 1) {
+        const d = head - L.s;
+        sp = d >= 0 ? Math.exp(-d / 0.07) : Math.exp(-(d * d) / 0.0006);
+      }
+      L.b = 0.22 + 0.5 * tw * tw + 0.5 * run + sp;
+    }
+  }
+
+  /* ================= Drawing: tree ================= */
+  const byDepth = (a, b) => b.zt - a.zt;
+  function drawTree() {
+    for (const p of items) proj(p);
+    items.sort(byDepth);
+    const cellPx = (treeH / 42) * CELL / FONT;
+    const bulbPx = treeH * 0.036;
+    const tinPx = treeH * 0.011;
+    for (const p of items) {
+      const front = clamp(0.5 - p.zr * 1.25, 0, 1);
+      if (p.k === 0) {
+        let row;
+        if (p.bark) row = ROW_BARK + (front > 0.5 ? 1 : 0);
+        else if (p.frost && front > 0.35) row = ROW_FROST;
+        else {
+          const topLift = 1 + 0.3 * Math.max(0, (p.y - 0.7) / 0.3);
+          row = clamp((p.shade * (0.42 + 0.7 * front) * topLift * LEVELS) | 0, 0, LEVELS - 1);
+        }
+        const s = cellPx * p.size * p.f;
+        ctx.drawImage(atlas, p.g * CELL, row * CELL, CELL, CELL, p.sx - s / 2, p.sy - s / 2, s, s);
+      } else if (p.k === 1) {
+        ctx.globalAlpha = 0.25 + 0.45 * front;
+        const s = tinPx * p.f;
+        ctx.drawImage(goldSprite, p.sx - s / 2, p.sy - s / 2, s, s);
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.globalAlpha = clamp(0.4 + 0.6 * p.b, 0, 1) * (0.55 + 0.45 * front);
+        const s = bulbPx * p.f * (0.75 + 0.4 * Math.min(p.b, 1.3));
+        ctx.drawImage(bulbSprites[p.c], p.sx - s / 2, p.sy - s / 2, s, s);
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // Additive glow pass for the bulbs
+    ctx.globalCompositeOperation = 'lighter';
+    const haloPx = treeH * 0.12;
+    for (const L of lights) {
+      const front = clamp(0.5 - L.zr * 1.25, 0, 1);
+      const a = clamp(L.b * (0.15 + 0.6 * front), 0, 0.95);
+      if (a < 0.02) continue;
+      ctx.globalAlpha = a;
+      const s = haloPx * L.f * (0.55 + 0.45 * Math.min(L.b, 1.5));
+      ctx.drawImage(haloSprites[L.c], L.sx - s / 2, L.sy - s / 2, s, s);
+    }
+
+    // Spark climbing the spiral, with a short trail
+    if (sparkHead <= 1) {
+      for (let k = 14; k >= 0; k--) {
+        const s = sparkHead - k * 0.005;
+        if (s < 0) continue;
+        const [x, y, z] = spiral(s, 1.04);
+        const p = projAt(x, y, z);
+        const front = clamp(0.5 - p.zr * 1.25, 0, 1);
+        const fade = 1 - k / 15;
+        ctx.globalAlpha = clamp(fade * (0.3 + 0.7 * front), 0, 1);
+        const size = treeH * (k === 0 ? 0.11 : 0.035 * fade + 0.01) * p.f;
+        ctx.drawImage(k === 0 ? sparkSprite : goldSprite, p.sx - size / 2, p.sy - size / 2, size, size);
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /* ================= Drawing: 3D star ================= */
+  const LIGHT_DIR = (() => { const v = [-0.45, 0.6, -0.66], l = Math.hypot(...v); return v.map(c => c / l); })();
+  const STAR_Y = 1.035, STAR_RO = 0.06, STAR_RI = 0.026, STAR_D = 0.024;
+  const starOutline = [];
+  for (let k = 0; k < 10; k++) {
+    const a = Math.PI / 2 + k * Math.PI / 5, r = k % 2 ? STAR_RI : STAR_RO;
+    starOutline.push([Math.cos(a) * r, Math.sin(a) * r]);
+  }
+  const sv = Array.from({ length: 12 }, () => [0, 0, 0]);
+
+  function drawStar(t) {
+    const pulse = 1 + 0.04 * Math.sin(t * 2.3) + 0.18 * flare;
+    const c = toView(0, STAR_Y, 0, [0, 0, 0]);
+    const [csx, csy, cf] = toScreen(c);
+
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = clamp(0.7 + 0.3 * flare, 0, 1);
+    const hs = treeH * (0.45 + 0.35 * flare) * cf;
+    ctx.drawImage(starHalo, csx - hs / 2, csy - hs / 2, hs, hs);
+
+    const rayLen = treeH * 0.17 * cf * (1 + 0.5 * flare);
+    const w = treeH * 0.006 * cf;
+    ctx.save();
+    ctx.translate(csx, csy);
+    ctx.rotate(t * 0.1);
+    const rg = ctx.createLinearGradient(0, 0, rayLen, 0);
+    rg.addColorStop(0, 'rgba(255,240,190,0.55)');
+    rg.addColorStop(1, 'rgba(255,200,110,0)');
+    ctx.fillStyle = rg;
+    ctx.globalAlpha = 0.8;
+    for (let i = 0; i < 16; i++) {
+      const len = rayLen * (i % 2 ? 0.5 : 1) * (0.8 + 0.2 * Math.sin(t * 1.4 + i * 2.1));
+      ctx.beginPath(); ctx.moveTo(0, -w); ctx.lineTo(len, 0); ctx.lineTo(0, w); ctx.closePath(); ctx.fill();
+      ctx.rotate(TAU / 16);
+    }
+    ctx.restore();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+
+    // Faceted body that turns with the tree
+    for (let k = 0; k < 10; k++) toView(starOutline[k][0] * pulse, STAR_Y + starOutline[k][1] * pulse, 0, sv[k]);
+    toView(0, STAR_Y, -STAR_D * pulse, sv[10]);
+    toView(0, STAR_Y, STAR_D * pulse, sv[11]);
+    const faces = [];
+    for (let k = 0; k < 10; k++) {
+      const k2 = (k + 1) % 10;
+      for (let apex = 10; apex <= 11; apex++) {
+        const A = sv[apex], B = sv[k], C = sv[k2];
+        const ux = B[0] - A[0], uy = B[1] - A[1], uz = B[2] - A[2];
+        const vx = C[0] - A[0], vy = C[1] - A[1], vz = C[2] - A[2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const mx = (A[0] + B[0] + C[0]) / 3, my = (A[1] + B[1] + C[1]) / 3, mz = (A[2] + B[2] + C[2]) / 3;
+        if (nx * (mx - c[0]) + ny * (my - c[1]) + nz * (mz - c[2]) < 0) { nx = -nx; ny = -ny; nz = -nz; }
+        if (nx * mx + ny * my + nz * (mz + CAM) >= 0) continue;   // facing away from camera
+        const len = Math.hypot(nx, ny, nz) || 1;
+        const diff = Math.max(0, (nx * LIGHT_DIR[0] + ny * LIGHT_DIR[1] + nz * LIGHT_DIR[2]) / len);
+        faces.push({ A, B, C, z: mz, diff });
+      }
+    }
+    faces.sort((p, q) => q.z - p.z);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 0.8;
+    for (const fc of faces) {
+      const m = clamp(0.18 + 0.82 * fc.diff + 0.3 * flare + 0.05 * Math.sin(t * 3), 0, 1);
+      const col = `rgb(${(205 + 50 * m) | 0},${(118 + 126 * m) | 0},${(22 + 168 * m) | 0})`;
+      const a = toScreen(fc.A), b = toScreen(fc.B), d = toScreen(fc.C);
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(d[0], d[1]); ctx.closePath();
+      ctx.fillStyle = col; ctx.strokeStyle = col;
+      ctx.fill(); ctx.stroke();
+    }
+
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = clamp(0.25 + 0.5 * flare, 0, 1);
+    const ss = treeH * 0.07 * cf;
+    ctx.drawImage(sparkSprite, csx - ss / 2, csy - ss / 2, ss, ss);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /* ================= Background (sky, moon, hills, field) ================= */
+  const bg = document.createElement('canvas');
+  let moon = { x: 0, y: 0, r: 0 };
+  const hillY = (x, base, amp, f1, p1, f2, p2) => base - amp * (0.6 * Math.sin(x * f1 + p1) + 0.4 * Math.sin(x * f2 + p2));
+
+  function buildBackground() {
+    bg.width = Math.round(W * dpr);
+    bg.height = Math.round(H * dpr);
+    const b = bg.getContext('2d');
+    b.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const sky = b.createLinearGradient(0, 0, 0, horizonY);
+    sky.addColorStop(0, '#01030c');
+    sky.addColorStop(0.5, '#06102a');
+    sky.addColorStop(1, '#132648');
+    b.fillStyle = sky;
+    b.fillRect(0, 0, W, H);
+
+    // Moon
+    const mr = Math.max(10, Math.min(W, H) * 0.03);
+    const mx = W * 0.84, my = Math.min(H * 0.13, horizonY * 0.3);
+    moon = { x: mx, y: my, r: mr };
+    let g = b.createRadialGradient(mx, my, 0, mx, my, mr * 9);
+    g.addColorStop(0, 'rgba(190,205,255,0.22)');
+    g.addColorStop(1, 'rgba(190,205,255,0)');
+    b.fillStyle = g;
+    b.fillRect(mx - mr * 9, my - mr * 9, mr * 18, mr * 18);
+    g = b.createRadialGradient(mx - mr * 0.3, my - mr * 0.3, mr * 0.1, mx, my, mr);
+    g.addColorStop(0, '#fffdf2');
+    g.addColorStop(1, '#d8d6cb');
+    b.fillStyle = g;
+    b.beginPath(); b.arc(mx, my, mr, 0, TAU); b.fill();
+    b.fillStyle = 'rgba(150,150,140,0.18)';
+    [[-0.3, -0.2, 0.22], [0.25, 0.1, 0.16], [-0.05, 0.4, 0.12], [0.35, -0.35, 0.1]].forEach(([dx, dy, r]) => {
+      b.beginPath(); b.arc(mx + dx * mr, my + dy * mr, r * mr, 0, TAU); b.fill();
+    });
+
+    function hill(base, amp, f1, p1, f2, p2, fill, rim) {
+      b.beginPath();
+      b.moveTo(0, H);
+      for (let x = 0; x <= W + 8; x += 8) b.lineTo(x, hillY(x, base, amp, f1, p1, f2, p2));
+      b.lineTo(W + 8, H);
+      b.closePath();
+      b.fillStyle = fill;
+      b.fill();
+      b.beginPath();
+      for (let x = 0; x <= W + 8; x += 8) {
+        const y = hillY(x, base, amp, f1, p1, f2, p2);
+        x === 0 ? b.moveTo(x, y) : b.lineTo(x, y);
+      }
+      b.strokeStyle = rim;
+      b.lineWidth = 1.2;
+      b.stroke();
+    }
+
+    // Far hills with a line of pines
+    const farBase = horizonY - treeH * 0.05, farAmp = treeH * 0.035;
+    hill(farBase, farAmp, 0.0042, 0.7, 0.011, 2.1, '#1a2d55', 'rgba(170,195,255,0.10)');
+    b.fillStyle = '#0b1430';
+    const k = treeH / 540;
+    for (let x = 0; x < W; x += rnd(3, 9)) {
+      if (Math.sin(x * 0.006 + 2) + Math.sin(x * 0.017) * 0.5 < -0.1) continue;
+      const y = hillY(x, farBase, farAmp, 0.0042, 0.7, 0.011, 2.1) + 2;
+      const h = rnd(6, 15) * k, w = h * 0.45;
+      b.beginPath();
+      b.moveTo(x - w, y); b.lineTo(x, y - h); b.lineTo(x + w, y);
+      b.moveTo(x - w * 0.8, y - h * 0.4); b.lineTo(x, y - h * 1.15); b.lineTo(x + w * 0.8, y - h * 0.4);
+      b.fill();
+    }
+
+    // Snowfield the tree stands on
+    const fieldAmp = treeH * 0.015;
+    const fg = b.createLinearGradient(0, horizonY - fieldAmp, 0, H);
+    fg.addColorStop(0, '#2a426f');
+    fg.addColorStop(1, '#101d3d');
+    hill(horizonY, fieldAmp, 0.0025, 1.9, 0.007, 0.3, fg, 'rgba(200,220,255,0.18)');
+  }
+
+  /* ================= Sky details: stars and an occasional meteor ================= */
+  let stars = [];
+  let meteor = null, meteorTimer = 6;
+  function makeStars() {
+    stars = [];
+    const top = Math.max(40, horizonY - treeH * 0.12);
+    const n = clamp(Math.round(W * top / 3200), 60, 320);
+    while (stars.length < n) {
+      const x = rnd(0, W), y = Math.pow(Math.random(), 1.3) * top;
+      if (Math.hypot(x - moon.x, y - moon.y) < moon.r * 2.2) continue;
+      stars.push({ x, y, r: Math.random() < 0.1 ? 2 : Math.random() < 0.5 ? 1.4 : 1,
+        b: rnd(0.3, 1), sp: rnd(0.6, 2.4), ph: rnd(0, TAU) });
+    }
+  }
+  function drawSky(t, dt) {
+    ctx.fillStyle = '#fff';
+    for (const s of stars) {
+      ctx.globalAlpha = s.b * (0.55 + 0.45 * Math.sin(t * s.sp + s.ph));
+      ctx.fillRect(s.x, s.y, s.r, s.r);
+    }
+    ctx.globalAlpha = 1;
+
+    meteorTimer -= dt;
+    if (!meteor && meteorTimer <= 0) {
+      const dir = Math.random() < 0.5 ? -1 : 1, ang = rnd(0.15, 0.4), sp = rnd(0.5, 0.8) * H;
+      meteor = { x: rnd(W * 0.15, W * 0.85), y: rnd(H * 0.03, H * 0.15), vx: dir * Math.cos(ang) * sp, vy: Math.sin(ang) * sp, age: 0, life: rnd(0.6, 0.9) };
+    }
+    if (meteor) {
+      meteor.age += dt;
+      const k = meteor.age / meteor.life;
+      if (k >= 1) { meteor = null; meteorTimer = rnd(8, 18); return; }
+      const hx = meteor.x + meteor.vx * meteor.age, hy = meteor.y + meteor.vy * meteor.age;
+      const sp = Math.hypot(meteor.vx, meteor.vy), len = Math.min(140, treeH * 0.25);
+      const tx = hx - meteor.vx / sp * len, ty = hy - meteor.vy / sp * len;
+      const g = ctx.createLinearGradient(hx, hy, tx, ty);
+      g.addColorStop(0, `rgba(255,255,255,${0.9 * Math.sin(Math.PI * k)})`);
+      g.addColorStop(1, 'rgba(180,200,255,0)');
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, W, Math.max(0, horizonY - treeH * 0.12));
+      ctx.clip();
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(tx, ty); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawGroundGlow(t) {
+    ctx.save();
+    ctx.translate(cx, groundY);
+    ctx.scale(1, 0.18);
+    let R = treeH * 0.42;
+    let g = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
+    g.addColorStop(0, 'rgba(2,6,18,0.55)');
+    g.addColorStop(1, 'rgba(2,6,18,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+    ctx.globalCompositeOperation = 'lighter';
+    R = treeH * 0.85;
+    const k = 0.2 + 0.04 * Math.sin(t * 1.3) + 0.15 * flare;
+    g = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
+    g.addColorStop(0, `rgba(255,190,120,${k})`);
+    g.addColorStop(0.4, `rgba(150,110,255,${k * 0.35})`);
+    g.addColorStop(1, 'rgba(40,60,180,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+
+  /* ================= Snow: falling flakes and the growing pile ================= */
+  let flakes = [];
+  let heights = new Float32Array(0), tmp = new Float32Array(0), drift = new Float32Array(0);
+  let settling = false, landRate = 10, landed = 0, pileMean = 0;
+  let glints = [];
+  const KER = (() => {
+    const k = []; let s = 0;
+    for (let i = -6; i <= 6; i++) { const v = Math.exp(-(i * i) / 10); k.push(v); s += v; }
+    return k.map(v => v / s);
+  })();
+
+  function spawnFlake(f, initial) {
+    const d = Math.random();
+    f.d = d;
+    f.r = 0.6 + d * d * 2.5;
+    f.x = Math.random() * W;
+    f.y = initial ? rnd(-20, H) : rnd(-40, -6);
+    f.vy = 16 + f.r * 15 + Math.random() * 10;
+    f.ph = Math.random() * TAU;
+    f.wob = rnd(0.5, 1.5);
+    f.amp = rnd(5, 16) * (0.4 + d);
+    f.near = d >= 0.45;
+    f.endY = f.near ? Infinity : rnd(horizonY + 6, groundY + (H - groundY) * 0.55);
+    f.a = 0.35 + 0.6 * d;
+    return f;
+  }
+  function makeFlakes() {
+    const n = clamp(Math.round(W * H / 5200), 100, 420);
+    flakes = [];
+    for (let i = 0; i < n; i++) flakes.push(spawnFlake({}, true));
+    landRate = Math.max(1, n * 0.55 * 52 / H);
+  }
+  function makeGlints() {
+    glints = [];
+    const n = clamp(Math.round(W / 40), 12, 60);
+    for (let i = 0; i < n; i++) glints.push({ x: rnd(0, W), k: rnd(0.55, 0.98), sp: rnd(0.4, 1.2), ph: rnd(0, TAU) });
+  }
+  function resizePile(oldMax) {
+    const n = Math.ceil(W / COLW) + 2;
+    const old = heights;
+    heights = new Float32Array(n); tmp = new Float32Array(n); drift = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = i * COLW;
+      drift[i] = 1 + 0.2 * Math.sin(x * 0.0041 + 1.3) + 0.1 * Math.sin(x * 0.0113 + 0.4) + 0.05 * Math.sin(x * 0.027 + 2.2);
+    }
+    if (old.length > 1 && oldMax > 0) {
+      const k = pileMax / oldMax;
+      for (let i = 0; i < n; i++) heights[i] = old[Math.min(old.length - 1, Math.round(i * (old.length - 1) / (n - 1)))] * k;
+    } else {
+      for (let i = 0; i < n; i++) heights[i] = pileMax * 0.22 * drift[i];
+    }
+  }
+  function deposit(x) {
+    const n = heights.length;
+    const amount = (pileMax / 80) * 0.2 * n / Math.max(landRate, 1);
+    const ci = Math.round(x / COLW);
+    for (let k = -6; k <= 6; k++) {
+      const i = ci + k;
+      if (i < 0 || i >= n) continue;
+      heights[i] += amount * KER[k + 6] * drift[i];
+    }
+    landed++;
+  }
+  function updateFlakes(t, dt) {
+    const wind = 14 * Math.sin(t * 0.05) + 7 * Math.sin(t * 0.17 + 1);
+    const n = heights.length;
+    for (const f of flakes) {
+      f.ph += f.wob * dt;
+      f.y += f.vy * dt;
+      f.x += (wind * (0.3 + 0.7 * f.d) + Math.cos(f.ph) * f.amp) * dt;
+      if (f.x < -10) f.x += W + 20; else if (f.x > W + 10) f.x -= W + 20;
+      if (f.near) {
+        const i = clamp(Math.round(f.x / COLW), 0, n - 1);
+        if (f.y + f.r >= H - heights[i]) { deposit(f.x); spawnFlake(f, false); }
+      } else if (f.y > f.endY) spawnFlake(f, false);
+    }
+  }
+  function updatePile(dt) {
+    const n = heights.length;
+    if (!n || dt <= 0) return;
+    const growth = pileMax / 80;  // average rise in px per second (~80 s to fill)
+    landRate += (landed / dt - landRate) * Math.min(1, dt * 0.4);
+    landed = 0;
+    if (!settling) {
+      const g = growth * 0.8 * dt;   // the fine snow you can't see individually
+      for (let i = 0; i < n; i++) heights[i] += g * drift[i];
+    } else {
+      const k = 1 - Math.exp(-dt / 5);  // the pile slowly settles, then builds again
+      for (let i = 0; i < n; i++) heights[i] += (pileMax * 0.2 * drift[i] - heights[i]) * k;
+    }
+    const c = Math.min(0.24, dt * 7);
+    tmp.set(heights);
+    let sum = 0, max = 0;
+    for (let i = 0; i < n; i++) {
+      const l = tmp[i > 0 ? i - 1 : 0], r = tmp[i < n - 1 ? i + 1 : n - 1];
+      const h = tmp[i] + c * (l - 2 * tmp[i] + r);
+      heights[i] = h;
+      sum += h;
+      if (h > max) max = h;
+    }
+    pileMean = sum / n;
+    if (!settling && (pileMean > pileMax * 0.9 || max > pileMax * 1.3)) settling = true;
+    else if (settling && pileMean < pileMax * 0.25) settling = false;
+  }
+  function drawFlakes(near) {
+    for (const f of flakes) {
+      if (f.near !== near) continue;
+      let a = f.a;
+      if (!near) { const left = f.endY - f.y; if (left < 30) a *= Math.max(0, left / 30); }
+      ctx.globalAlpha = a;
+      const s = f.r * 2.8;
+      ctx.drawImage(snowSprite, f.x - s / 2, f.y - s / 2, s, s);
+    }
+    ctx.globalAlpha = 1;
+  }
+  function drawPile(t) {
+    const n = heights.length;
+    if (!n) return;
+    ctx.beginPath();
+    ctx.moveTo(-2, H + 2);
+    for (let i = 0; i < n; i++) ctx.lineTo(i * COLW, H - heights[i]);
+    ctx.lineTo(W + 2, H + 2);
+    ctx.closePath();
+    const g = ctx.createLinearGradient(0, H - pileMean * 1.4 - 4, 0, H);
+    g.addColorStop(0, '#f2f6ff');
+    g.addColorStop(0.45, '#cbd8f0');
+    g.addColorStop(1, '#8a9cc4');
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const y = H - heights[i] + 0.6;
+      i === 0 ? ctx.moveTo(0, y) : ctx.lineTo(i * COLW, y);
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // warm reflection of the tree lights
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.translate(cx, H - pileMean);
+    ctx.scale(1, 0.35);
+    const R = Math.max(W * 0.35, 10);
+    const wg = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
+    wg.addColorStop(0, `rgba(255,185,120,${0.1 + 0.08 * flare})`);
+    wg.addColorStop(1, 'rgba(255,185,120,0)');
+    ctx.fillStyle = wg;
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU); ctx.fill();
+    ctx.restore();
+
+    // glints of light on the snow
+    ctx.fillStyle = '#fff';
+    for (const gl of glints) {
+      const a = Math.pow(Math.max(0, Math.sin(t * gl.sp + gl.ph)), 16);
+      if (a < 0.05) continue;
+      const i = clamp(Math.round(gl.x / COLW), 0, n - 1);
+      const y = H - heights[i] * gl.k;
+      const s = 1 + 2.5 * a;
+      ctx.globalAlpha = a;
+      ctx.fillRect(gl.x - s, y - 0.5, s * 2, 1);
+      ctx.fillRect(gl.x - 0.5, y - s, 1, s * 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ================= Countdown ================= */
+  let lastDays = null;
+  function updateCountdown() {
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    let target = new Date(now.getFullYear(), 11, 25);
+    if (today > target) target = new Date(now.getFullYear() + 1, 11, 25);
+    const days = Math.round((target - today) / 86400000);
+    if (days === lastDays) return;
+    lastDays = days;
+    if (days === 0) {
+      elDays.textContent = 'Merry Christmas!';
+      elDays.classList.add('xmas');
+      elLabel.textContent = 'It’s 25 December';
+      document.title = 'Merry Christmas!';
+    } else {
+      const word = days === 1 ? 'day' : 'days';
+      elDays.textContent = String(days);
+      elDays.classList.remove('xmas');
+      elLabel.textContent = `${word} until 25 December`;
+      document.title = `${days} ${word} until Christmas`;
+    }
+  }
+
+  /* ================= Layout & loop ================= */
+  function layout() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    treeH = Math.min(H * 0.6, W * 0.98);
+    cx = W / 2;
+    cy = H * 0.70 - treeH * 0.5;
+    groundY = projAt(0, 0, 0).sy;
+    horizonY = groundY - treeH * 0.2;
+    const oldMax = pileMax;
+    pileMax = H * 0.08;
+    box.style.top = ((groundY + (H - pileMax * 1.3)) / 2) + 'px';
+
+    resizePile(oldMax);
+    buildBackground();
+    makeStars();
+    makeFlakes();
+    makeGlints();
+  }
+
+  let needsLayout = true;
+  window.addEventListener('resize', () => { needsLayout = true; });
+  document.addEventListener('visibilitychange', updateCountdown);
+
+  buildTree(Math.min(window.innerWidth, window.innerHeight) < 520 ? 0.6 : 1);
+  updateCountdown();
+  setInterval(updateCountdown, 15000);
+
+  let last = performance.now() / 1000;
+  function frame(ms) {
+    if (needsLayout) { layout(); needsLayout = false; }
+    const t = ms / 1000;
+    const dt = clamp(t - last, 0, 0.05);
+    last = t;
+
+    rot += SPIN * dt;
+    cr = Math.cos(rot);
+    sr = Math.sin(rot);
+    flare *= Math.exp(-dt * 1.3);
+
+    updateLights(t);
+    updateFlakes(t, dt);
+    updatePile(dt);
+    for (let k = 0; k < 10; k++) {          // code glyphs quietly rewrite themselves
+      const p = items[(Math.random() * items.length) | 0];
+      if (p.k === 0) p.g = glyph();
+    }
+
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(bg, 0, 0, W, H);
+    drawSky(t, dt);
+    drawFlakes(false);
+    drawGroundGlow(t);
+    drawTree();
+    drawStar(t);
+    drawPile(t);
+    drawFlakes(true);
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

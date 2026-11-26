@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Christmas Tree</title>
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #04050d; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function () {
+  'use strict';
+
+  var canvas = document.getElementById('c');
+  var ctx = canvas.getContext('2d');
+
+  var W = 0, H = 0, DPR = 1;
+  var cx = 0, cy = 0, treeH = 1, treeR = 1, focal = 1, groundY = 0;
+  var TILT = 0.15;
+  var ct = Math.cos(TILT), st = Math.sin(TILT);
+
+  var time = 0, rot = 0, lastT = 0;
+  var skyGrad = null;
+  var pileH = 0;
+
+  /* ------------------------------------------------------------------ *
+   *  Glow sprites (pre-rendered so we never build gradients per light)
+   * ------------------------------------------------------------------ */
+  function makeGlow(hue, sat, light) {
+    var s = 64;
+    var c = document.createElement('canvas');
+    c.width = c.height = s;
+    var g = c.getContext('2d');
+    var grd = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    grd.addColorStop(0.00, 'hsla(' + hue + ',' + sat + '%,98%,1)');
+    grd.addColorStop(0.12, 'hsla(' + hue + ',' + sat + '%,' + light + '%,0.95)');
+    grd.addColorStop(0.34, 'hsla(' + hue + ',' + sat + '%,' + light + '%,0.42)');
+    grd.addColorStop(1.00, 'hsla(' + hue + ',' + sat + '%,' + light + '%,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, s, s);
+    return c;
+  }
+
+  var LIGHT_COLORS = [
+    [0, 100, 62],    // red
+    [42, 100, 62],   // gold
+    [120, 82, 58],   // green
+    [196, 100, 64],  // ice blue
+    [295, 92, 66],   // violet
+    [55, 25, 92]     // warm white
+  ];
+  var glows = LIGHT_COLORS.map(function (c) { return makeGlow(c[0], c[1], c[2]); });
+
+  /* Depth-shaded needle colours: 3 hues x 10 depth levels */
+  var NEEDLE_COLORS = (function () {
+    var hues = [136, 152, 118], out = [];
+    for (var h = 0; h < 3; h++) {
+      for (var i = 0; i < 10; i++) {
+        var t = i / 9;
+        out.push('hsl(' + hues[h] + ',' +
+          Math.round(58 - 30 * t) + '%,' +
+          Math.round(39 - 28 * t) + '%)');
+      }
+    }
+    return out;
+  })();
+
+  var stars = [], needles = [], lights = [], flakes = [];
+
+  /* ------------------------------------------------------------------ *
+   *  Builders
+   * ------------------------------------------------------------------ */
+  function buildStars() {
+    stars = [];
+    var n = Math.min(320, Math.floor(W * H / 7000));
+    for (var i = 0; i < n; i++) {
+      stars.push({
+        x: Math.random() * W,
+        y: Math.random() * H * 0.72,
+        r: 0.35 + Math.random() * 1.25,
+        p: Math.random() * Math.PI * 2,
+        s: 0.6 + Math.random() * 1.6
+      });
+    }
+  }
+
+  function buildNeedles() {
+    needles = [];
+    var N = 1500;
+    for (var i = 0; i < N; i++) {
+      var u = Math.random();
+      var y = 1 - Math.sqrt(1 - u);          // 0 = base, 1 = apex (denser low)
+      var rf = (1 - y) * (0.80 + Math.random() * 0.24);
+      if (Math.random() < 0.06) rf *= 1.07;  // occasional branch tip
+      needles.push({
+        y: y,
+        a: Math.random() * Math.PI * 2,
+        rf: rf,
+        hi: (Math.random() * 3) | 0,
+        sz: 1.0 + Math.random() * 1.5
+      });
+    }
+  }
+
+  function buildLights() {
+    lights = [];
+    var N = 132, TURNS = 6;
+    for (var i = 0; i < N; i++) {
+      var t = i / (N - 1);
+      lights.push({
+        t: t,
+        y: 0.035 + t * 0.93,
+        a: t * TURNS * Math.PI * 2,
+        ph: Math.random() * Math.PI * 2,
+        ci: i % LIGHT_COLORS.length
+      });
+    }
+  }
+
+  function newFlake() {
+    return {
+      x: Math.random() * W,
+      y: Math.random() * H - H * 0.15,
+      r: 0.9 + Math.random() * 2.1,
+      vy: 22 + Math.random() * 55,
+      vx: (Math.random() - 0.5) * 16,
+      ph: Math.random() * Math.PI * 2,
+      sw: 0.5 + Math.random() * 1.1
+    };
+  }
+
+  function buildFlakes() {
+    flakes = [];
+    var n = Math.min(280, Math.floor(W * H / 5200));
+    for (var i = 0; i < n; i++) {
+      var f = newFlake();
+      f.y = Math.random() * H;
+      flakes.push(f);
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Layout / resize
+   * ------------------------------------------------------------------ */
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    cx = W * 0.5;
+    cy = H * 0.68;
+    treeH = Math.min(H * 0.50, W * 0.80);
+    treeR = treeH * 0.34;
+    focal = treeH * 4.5;
+    groundY = cy + treeR * 0.16;
+
+    skyGrad = ctx.createLinearGradient(0, 0, 0, H);
+    skyGrad.addColorStop(0.00, '#03040e');
+    skyGrad.addColorStop(0.42, '#070d20');
+    skyGrad.addColorStop(0.72, '#0c1730');
+    skyGrad.addColorStop(1.00, '#05091a');
+
+    buildStars();
+    buildFlakes();
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Projection helpers
+   * ------------------------------------------------------------------ */
+  function proj(x, y, z) {
+    var Y = y * ct + z * st;
+    var Z = -y * st + z * ct;
+    var s = focal / (focal + Z);
+    return { x: cx + x * s, y: cy - Y * s, s: s, z: Z };
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Scenery
+   * ------------------------------------------------------------------ */
+  function drawStars() {
+    for (var i = 0; i < stars.length; i++) {
+      var s = stars[i];
+      var a = 0.28 + 0.72 * (0.5 + 0.5 * Math.sin(time * s.s + s.p));
+      ctx.globalAlpha = a;
+      ctx.fillStyle = '#dfe9ff';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, 6.2832);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawGroundGlow() {
+    ctx.save();
+    ctx.translate(cx, groundY);
+    ctx.scale(1, 0.30);
+    var R = treeR * 3.0;
+    var g = ctx.createRadialGradient(0, 0, 0, 0, 0, R);
+    g.addColorStop(0.0, 'rgba(95,140,205,0.32)');
+    g.addColorStop(0.5, 'rgba(60,95,160,0.13)');
+    g.addColorStop(1.0, 'rgba(40,60,110,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, 6.2832);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Tree
+   * ------------------------------------------------------------------ */
+  function drawTree() {
+    /* --- solid silhouette (apex + near half of the base ellipse) --- */
+    var N = 40, i;
+    var bx = new Float32Array(N), by = new Float32Array(N);
+    for (i = 0; i < N; i++) {
+      var a = i / N * Math.PI * 2;
+      var x = treeR * Math.cos(a);
+      var z = treeR * Math.sin(a);
+      var s = focal / (focal + z * ct);
+      bx[i] = cx + x * s;
+      by[i] = cy - (z * st) * s;
+    }
+    var minI = 0, maxI = 0;
+    for (i = 1; i < N; i++) {
+      if (bx[i] < bx[minI]) minI = i;
+      if (bx[i] > bx[maxI]) maxI = i;
+    }
+    var dir = (by[(minI + 1) % N] > by[(minI - 1 + N) % N]) ? 1 : -1;
+
+    var apexS = focal / (focal - treeH * st);
+    var apexY = cy - treeH * ct * apexS;
+
+    ctx.beginPath();
+    ctx.moveTo(cx, apexY);
+    i = minI;
+    for (var k = 0; k <= N; k++) {
+      ctx.lineTo(bx[i], by[i]);
+      if (i === maxI) break;
+      i = (i + dir + N) % N;
+    }
+    ctx.closePath();
+
+    var bg = ctx.createLinearGradient(cx, apexY, cx, cy);
+    bg.addColorStop(0.0, '#1c6136');
+    bg.addColorStop(0.55, '#124628');
+    bg.addColorStop(1.0, '#072312');
+    ctx.fillStyle = bg;
+    ctx.fill();
+
+    /* --- needle point cloud (this is what makes the rotation visible) --- */
+    var szScale = treeR / 150;
+    for (i = 0; i < needles.length; i++) {
+      var nd = needles[i];
+      var ang = nd.a + rot;
+      var rad = nd.rf * treeR;
+      var nx = rad * Math.cos(ang);
+      var nz = rad * Math.sin(ang);
+      var ny = nd.y * treeH;
+
+      var Y = ny * ct + nz * st;
+      var Z = -ny * st + nz * ct;
+      var sc = focal / (focal + Z);
+      var sx = cx + nx * sc;
+      var sy = cy - Y * sc;
+
+      var depth = nz / (rad + 0.0001);          /* -1 front .. +1 back */
+      var lvl = ((depth * 0.5 + 0.5) * 9 + 0.5) | 0;
+      if (lvl < 0) lvl = 0; else if (lvl > 9) lvl = 9;
+
+      var sz = nd.sz * szScale * sc * 1.7;
+      if (sz < 1) sz = 1;
+
+      ctx.fillStyle = NEEDLE_COLORS[nd.hi * 10 + lvl];
+      ctx.fillRect(sx - sz * 0.5, sy - sz * 0.5, sz, sz);
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Spiral lights
+   * ------------------------------------------------------------------ */
+  function drawLights() {
+    ctx.globalCompositeOperation = 'lighter';
+    var base = treeR * 0.30;
+
+    for (var i = 0; i < lights.length; i++) {
+      var L = lights[i];
+      var ang = L.a + rot;
+      var rad = (1 - L.y) * treeR * 1.035;
+      var x = rad * Math.cos(ang);
+      var z = rad * Math.sin(ang);
+      var y = L.y * treeH;
+
+      /* hide the back half (the cone body is opaque) */
+      var vis = -z / (rad * 0.55 + 0.0001);
+      if (vis <= 0) continue;
+      if (vis > 1) vis = 1;
+      vis = vis * vis * (3 - 2 * vis);
+
+      var Y = y * ct + z * st;
+      var Z = -y * st + z * ct;
+      var s = focal / (focal + Z);
+      var sx = cx + x * s;
+      var sy = cy - Y * s;
+
+      /* twinkle + a wave that climbs the spiral */
+      var tw = 0.5 + 0.5 * Math.sin(time * 2.5 + L.ph);
+      var wave = 0.5 + 0.5 * Math.sin(time * 1.7 - L.t * 11.0);
+      var b = 0.28 + 0.72 * Math.pow(tw, 1.4) * (0.45 + 0.55 * wave);
+
+      var sz = base * (0.55 + 0.85 * b) * s;
+
+      ctx.globalAlpha = vis * Math.min(1, b * 1.15) * 0.95;
+      ctx.drawImage(glows[L.ci], sx - sz * 0.5, sy - sz * 0.5, sz, sz);
+
+      var core = Math.max(1.1, sz * 0.13);
+      ctx.globalAlpha = vis * Math.min(1, b) * 0.9;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(sx, sy, core, 0, 6.2832);
+      ctx.fill();
+    }
+
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Star on top
+   * ------------------------------------------------------------------ */
+  function starPath(x, y, R, r) {
+    ctx.beginPath();
+    for (var i = 0; i < 10; i++) {
+      var rad = (i % 2) ? r : R;
+      var a = -Math.PI / 2 + i * Math.PI / 5;
+      var px = x + Math.cos(a) * rad;
+      var py = y + Math.sin(a) * rad;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  }
+
+  function drawStar() {
+    var p = proj(0, treeH + treeR * 0.05, 0);
+    var pulse = 0.86 + 0.14 * Math.sin(time * 2.1);
+
+    ctx.globalCompositeOperation = 'lighter';
+
+    /* soft halo */
+    var R = treeR * 1.25 * pulse;
+    var g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, R);
+    g.addColorStop(0.00, 'rgba(255,252,214,0.95)');
+    g.addColorStop(0.22, 'rgba(255,228,130,0.48)');
+    g.addColorStop(0.58, 'rgba(255,192,60,0.13)');
+    g.addColorStop(1.00, 'rgba(255,170,40,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, R, 0, 6.2832);
+    ctx.fill();
+
+    /* four rays */
+    var rl = treeR * 1.35 * pulse;
+    var rg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rl);
+    rg.addColorStop(0, 'rgba(255,245,190,0.55)');
+    rg.addColorStop(1, 'rgba(255,220,120,0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.moveTo(p.x - rl, p.y); ctx.lineTo(p.x, p.y - 3);
+    ctx.lineTo(p.x + rl, p.y); ctx.lineTo(p.x, p.y + 3);
+    ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - rl); ctx.lineTo(p.x + 3, p.y);
+    ctx.lineTo(p.x, p.y + rl); ctx.lineTo(p.x - 3, p.y);
+    ctx.closePath(); ctx.fill();
+
+    /* the star itself */
+    var sr = treeR * 0.34 * pulse;
+    starPath(p.x, p.y, sr, sr * 0.42);
+    var sg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, sr);
+    sg.addColorStop(0.0, '#ffffff');
+    sg.addColorStop(0.45, '#ffe98a');
+    sg.addColorStop(1.0, '#ffb020');
+    ctx.fillStyle = sg;
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, sr * 0.17, 0, 6.2832);
+    ctx.fill();
+
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Snow pile
+   * ------------------------------------------------------------------ */
+  function pileTopAt(x) {
+    var hw = treeR * 1.9;
+    var u = (x - cx) / hw;
+    if (u <= -1 || u >= 1) return groundY;
+    var p = Math.pow(Math.cos(u * Math.PI * 0.5), 1.6);
+    return groundY - pileH * p;
+  }
+
+  function drawPile() {
+    if (pileH < 0.6) return;
+    var hw = treeR * 1.9;
+    var steps = 64, i;
+
+    ctx.beginPath();
+    ctx.moveTo(cx - hw, groundY);
+    for (i = 0; i <= steps; i++) {
+      var x = cx - hw + (2 * hw) * i / steps;
+      ctx.lineTo(x, pileTopAt(x));
+    }
+    ctx.lineTo(cx + hw, groundY);
+    /* near edge of the mound, bulging downward like a disc on the ground */
+    ctx.quadraticCurveTo(cx, groundY + hw * 0.15, cx - hw, groundY);
+    ctx.closePath();
+
+    var g = ctx.createLinearGradient(0, groundY - pileH, 0, groundY + hw * 0.12);
+    g.addColorStop(0.00, '#ffffff');
+    g.addColorStop(0.45, '#eef6ff');
+    g.addColorStop(1.00, '#a9c3e0');
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    /* crisp lit crest */
+    ctx.beginPath();
+    for (i = 0; i <= steps; i++) {
+      var xx = cx - hw + (2 * hw) * i / steps;
+      var yy = pileTopAt(xx);
+      if (i === 0) ctx.moveTo(xx, yy); else ctx.lineTo(xx, yy);
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = Math.max(1, treeR * 0.012);
+    ctx.stroke();
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Falling snow
+   * ------------------------------------------------------------------ */
+  function updateAndDrawSnow(dt) {
+    for (var i = 0; i < flakes.length; i++) {
+      var f = flakes[i];
+      f.y += f.vy * dt;
+      f.x += (f.vx + Math.sin(time * f.sw + f.ph) * 18) * dt;
+
+      if (f.x < -12) f.x = W + 12;
+      else if (f.x > W + 12) f.x = -12;
+
+      if (f.y > pileTopAt(f.x) - f.r) {
+        f.y = -12 - Math.random() * H * 0.25;
+        f.x = Math.random() * W;
+        f.r = 0.9 + Math.random() * 2.1;
+        f.vy = 22 + Math.random() * 55;
+      }
+
+      ctx.globalAlpha = 0.55 + 0.45 * Math.sin(time * 1.7 + f.ph) * 0.5 + 0.2;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, 6.2832);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Countdown
+   * ------------------------------------------------------------------ */
+  function daysUntilChristmas() {
+    var now = new Date();
+    var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var target = new Date(now.getFullYear(), 11, 25);
+    if (today.getTime() > target.getTime()) {
+      target = new Date(now.getFullYear() + 1, 11, 25);
+    }
+    return Math.round((target.getTime() - today.getTime()) / 86400000);
+  }
+
+  var FONT = '"Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif';
+
+  function drawCountdown() {
+    var days = daysUntilChristmas();
+    var isXmas = (days === 0);
+
+    var mainText = isXmas ? 'Merry Christmas!' : String(days);
+    var subText = isXmas ? '' : (days === 1 ? 'DAY UNTIL CHRISTMAS' : 'DAYS UNTIL CHRISTMAS');
+
+    var fs = isXmas
+      ? Math.min(W * 0.085, H * 0.062, 62)
+      : Math.min(W * 0.135, H * 0.098, 92);
+    fs = Math.max(fs, 20);
+
+    var baseY = isXmas ? H * 0.895 : H * 0.878;
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    ctx.font = '800 ' + fs + 'px ' + FONT;
+    ctx.shadowColor = 'rgba(255,200,90,0.9)';
+    ctx.shadowBlur = fs * 0.38;
+    ctx.fillStyle = '#fff5d6';
+    ctx.fillText(mainText, cx, baseY);
+
+    if (subText) {
+      var sfs = Math.max(10, Math.min(W * 0.040, H * 0.028, 26));
+      ctx.font = '700 ' + sfs + 'px ' + FONT;
+      ctx.shadowColor = 'rgba(140,200,255,0.9)';
+      ctx.shadowBlur = sfs * 0.8;
+      ctx.fillStyle = 'rgba(214,236,255,0.96)';
+      ctx.fillText(subText, cx, baseY + fs * 0.63);
+    }
+
+    ctx.shadowBlur = 0;
+    ctx.shadowColor = 'rgba(0,0,0,0)';
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Main render
+   * ------------------------------------------------------------------ */
+  function render(dt) {
+    pileH = treeR * 0.95 * (1 - Math.exp(-time / 4.5));
+
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    drawStars();
+    drawGroundGlow();
+    drawTree();
+    drawLights();
+    drawStar();
+    drawPile();
+    updateAndDrawSnow(dt);
+    drawCountdown();
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Loop
+   * ------------------------------------------------------------------ */
+  function loop(t) {
+    if (!lastT) lastT = t;
+    var dt = (t - lastT) / 1000;
+    lastT = t;
+    if (dt > 0.1) dt = 0.1;
+    if (dt < 0) dt = 0;
+
+    time += dt;
+    rot += dt * 0.30;          /* ~21 s per revolution */
+
+    render(dt);
+    requestAnimationFrame(loop);
+  }
+
+  /* ------------------------------------------------------------------ *
+   *  Boot
+   * ------------------------------------------------------------------ */
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', function () { setTimeout(resize, 120); });
+
+  resize();
+  buildNeedles();
+  buildLights();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

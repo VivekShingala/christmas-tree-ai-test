@@ -1,0 +1,1077 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Christmas Tree at Night</title>
+  <style>
+    /* Reset and full-viewport canvas layout */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #030712;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #scene {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #scene:active {
+      cursor: grabbing;
+    }
+
+    /* Countdown banner positioned cleanly below the tree over the snowbank */
+    .countdown-container {
+      position: fixed;
+      left: 50%;
+      bottom: clamp(14px, 3vh, 30px);
+      transform: translateX(-50%);
+      z-index: 10;
+      width: min(92vw, 680px);
+      text-align: center;
+      pointer-events: none;
+    }
+
+    .countdown-card {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: clamp(10px, 1.8vh, 16px) clamp(20px, 4vw, 38px);
+      border-radius: 999px;
+      background: linear-gradient(135deg, rgba(6, 14, 34, 0.82), rgba(14, 28, 58, 0.78));
+      border: 1.5px solid rgba(255, 224, 140, 0.35);
+      box-shadow:
+        0 10px 30px rgba(0, 0, 0, 0.55),
+        0 0 24px rgba(255, 210, 102, 0.14),
+        inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+
+    .countdown-main {
+      font-size: clamp(1.25rem, 3.4vw, 2.25rem);
+      font-weight: 800;
+      letter-spacing: 0.015em;
+      line-height: 1.2;
+      color: #fff9e6;
+      text-shadow:
+        0 2px 10px rgba(0, 0, 0, 0.8),
+        0 0 18px rgba(255, 215, 110, 0.35);
+    }
+
+    .countdown-highlight {
+      color: #ffd166;
+    }
+
+    .countdown-sub {
+      font-size: clamp(0.78rem, 1.6vw, 0.96rem);
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgba(214, 232, 255, 0.86);
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.75);
+    }
+
+    @media (max-width: 480px) {
+      .countdown-card {
+        border-radius: 24px;
+        padding: 10px 18px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Main full-screen 2D Canvas rendering the 3D projected scene -->
+  <canvas id="scene" aria-label="Animated 3D Christmas tree at night with falling snow"></canvas>
+
+  <!-- High-contrast Christmas countdown below the tree -->
+  <div class="countdown-container" role="status" aria-live="polite">
+    <div class="countdown-card">
+      <div id="countdown-main" class="countdown-main">Loading countdown...</div>
+      <div id="countdown-sub" class="countdown-sub">Until 25 December</div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* =====================================================================
+       * 1. CANVAS & VIEWPORT SETUP
+       * ===================================================================== */
+      const canvas = document.getElementById("scene");
+      const ctx = canvas.getContext("2d");
+
+      let width = window.innerWidth;
+      let height = window.innerHeight;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      // Dynamic layout metrics recalculated on resize
+      let focalLength = 700;
+      let cameraZ = 680;
+      let treeCenterX = width * 0.5;
+      let treeBaseY = height * 0.78;
+      let treeScale = 1;
+
+      /* =====================================================================
+       * 2. CHRISTMAS COUNTDOWN LOGIC
+       * ===================================================================== */
+      const countdownMainEl = document.getElementById("countdown-main");
+      const countdownSubEl = document.getElementById("countdown-sub");
+
+      function updateCountdown() {
+        try {
+          const now = new Date();
+          const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+          let targetYear = now.getFullYear();
+          let christmas = new Date(targetYear, 11, 25); // Month 11 = December
+
+          // If today is after December 25, count toward next year's Christmas
+          if (today > christmas) {
+            targetYear += 1;
+            christmas = new Date(targetYear, 11, 25);
+          }
+
+          const msPerDay = 24 * 60 * 60 * 1000;
+          const daysLeft = Math.round((christmas - today) / msPerDay);
+
+          if (daysLeft === 0) {
+            countdownMainEl.innerHTML = '<span class="countdown-highlight">Merry Christmas!</span> (0 days left)';
+            countdownSubEl.textContent = "25 December " + targetYear;
+          } else {
+            const dayWord = daysLeft === 1 ? "day" : "days";
+            countdownMainEl.innerHTML =
+              '<span class="countdown-highlight">' + daysLeft + "</span> " + dayWord + " left until 25 December";
+            countdownSubEl.textContent = "Christmas " + targetYear + " Countdown";
+          }
+        } catch (err) {
+          countdownMainEl.textContent = "Christmas Countdown";
+          countdownSubEl.textContent = "25 December";
+        }
+      }
+
+      /* =====================================================================
+       * 3. NIGHT SKY STARS
+       * ===================================================================== */
+      const bgStars = [];
+      const BG_STAR_COUNT = 150;
+
+      function initBgStars() {
+        bgStars.length = 0;
+        for (let i = 0; i < BG_STAR_COUNT; i++) {
+          const tintRoll = Math.random();
+          let color = "#ffffff";
+          if (tintRoll < 0.25) color = "#cfe4ff";
+          else if (tintRoll < 0.45) color = "#fff1cc";
+
+          bgStars.push({
+            xNorm: Math.random(),
+            yNorm: Math.random() * 0.78, // Keep stars in upper/mid sky
+            radius: 0.6 + Math.random() * 1.65,
+            baseAlpha: 0.25 + Math.random() * 0.65,
+            twinkleSpeed: 0.8 + Math.random() * 2.6,
+            twinklePhase: Math.random() * Math.PI * 2,
+            color: color
+          });
+        }
+      }
+
+      /* =====================================================================
+       * 4. PROCEDURAL 3D CHRISTMAS TREE DATA
+       * ===================================================================== */
+      // All coordinates are in tree-local 3D space:
+      // y = 0 at ground/trunk base, y > 0 going UP to TREE_HEIGHT.
+      const TREE_HEIGHT = 430;
+      const TRUNK_HEIGHT = 68;
+      const FOLIAGE_START_Y = 56;
+      const FOLIAGE_TOP_Y = TREE_HEIGHT - 16;
+      const BASE_RADIUS = 165;
+
+      const treeElements = [];
+      const spiralLights = [];
+
+      // Festive light color palette
+      const LIGHT_PALETTE = [
+        { name: "red",       core: "#ff5c77", glow: "rgba(255, 59, 92, " },
+        { name: "gold",      core: "#ffe07d", glow: "rgba(255, 209, 102, " },
+        { name: "blue",      core: "#67d4ff", glow: "rgba(56, 189, 248, " },
+        { name: "emerald",   core: "#5cf0b5", glow: "rgba(52, 211, 153, " },
+        { name: "magenta",   core: "#f59bff", glow: "rgba(232, 121, 249, " },
+        { name: "warmWhite", core: "#fff7dc", glow: "rgba(255, 243, 196, " }
+      ];
+
+      // Ornament palette for subtle depth & reflections
+      const ORNAMENT_COLORS = [
+        { base: "#d62839", highlight: "#ff99a4" },
+        { base: "#e9b44c", highlight: "#fff0bd" },
+        { base: "#2a9df4", highlight: "#bce3ff" },
+        { base: "#c77dff", highlight: "#f0d6ff" }
+      ];
+
+      function buildTreeGeometry() {
+        treeElements.length = 0;
+        spiralLights.length = 0;
+
+        // --- A. 3D Wooden Trunk (ring of vertical bark segments) ---
+        const trunkSegments = 16;
+        const trunkLevels = 4;
+        for (let lvl = 0; lvl < trunkLevels; lvl++) {
+          const t0 = lvl / trunkLevels;
+          const t1 = (lvl + 1) / trunkLevels;
+          const y0 = t0 * TRUNK_HEIGHT;
+          const y1 = t1 * TRUNK_HEIGHT + 6;
+          const r0 = 24 - t0 * 5;
+          const r1 = 24 - t1 * 5;
+
+          for (let s = 0; s < trunkSegments; s++) {
+            const angle = (s / trunkSegments) * Math.PI * 2;
+            const cosA = Math.cos(angle);
+            const sinA = Math.sin(angle);
+            const shadeVar = (Math.sin(s * 2.7 + lvl) * 0.5 + 0.5) * 14;
+
+            treeElements.push({
+              type: "trunk",
+              x: cosA * ((r0 + r1) * 0.5),
+              y: (y0 + y1) * 0.5,
+              z: sinA * ((r0 + r1) * 0.5),
+              x0: cosA * r0, y0: y0, z0: sinA * r0,
+              x1: cosA * r1, y1: y1, z1: sinA * r1,
+              nx: cosA, nz: sinA,
+              thickness: 10.5,
+              shadeVar: shadeVar
+            });
+          }
+        }
+
+        // --- B. Lush Layered Pine Boughs & Needle Fronds ---
+        const TIERS = 16;
+        for (let tier = 0; tier < TIERS; tier++) {
+          const u = tier / (TIERS - 1); // 0 at bottom, 1 at top
+          const tierY = FOLIAGE_START_Y + u * (FOLIAGE_TOP_Y - FOLIAGE_START_Y);
+          // Concave-ish natural spruce silhouette
+          const tierRadius = BASE_RADIUS * Math.pow(1 - u * 0.92, 0.92) + 8;
+          const branchesInTier = Math.max(5, Math.round(16 - u * 10));
+          const tierAngleOffset = tier * 0.6180339 * Math.PI * 2;
+
+          for (let b = 0; b < branchesInTier; b++) {
+            const baseAngle = tierAngleOffset + (b / branchesInTier) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+            const branchLen = tierRadius * (0.86 + Math.random() * 0.24);
+            // Lower branches droop more heavily than upper branches
+            const droop = (1 - u) * 26 + 6;
+            const cosB = Math.cos(baseAngle);
+            const sinB = Math.sin(baseAngle);
+
+            // Populate each branch from inner core to outer tip with needle frond clusters
+            const clusters = Math.max(3, Math.round(6 - u * 2.5));
+            for (let c = 1; c <= clusters; c++) {
+              const frac = c / clusters;
+              const r = branchLen * frac;
+              const yDroop = -Math.pow(frac, 1.45) * droop;
+              const px = cosB * r;
+              const py = tierY + yDroop + (Math.random() - 0.5) * 6;
+              const pz = sinB * r;
+
+              // Each cluster consists of angled pine needle fronds
+              const subFronds = frac > 0.65 ? 3 : 2;
+              for (let f = 0; f < subFronds; f++) {
+                const spreadAngle = baseAngle + (f - (subFronds - 1) * 0.5) * 0.45 + (Math.random() - 0.5) * 0.2;
+                const frondLen = (18 + (1 - u) * 16) * (0.7 + Math.random() * 0.45);
+                const tipDrop = 4 + Math.random() * 7;
+
+                const ex = px + Math.cos(spreadAngle) * frondLen;
+                const ey = py - tipDrop + (Math.random() - 0.5) * 4;
+                const ez = pz + Math.sin(spreadAngle) * frondLen;
+
+                // Subtle frost/highlight chance on outer tips
+                const isOuter = frac >= 0.85;
+                const greenHue = 138 + Math.random() * 24;
+                const greenSat = 48 + Math.random() * 22;
+                const baseLight = 13 + frac * 14 + u * 5 + (Math.random() - 0.5) * 4;
+
+                treeElements.push({
+                  type: "frond",
+                  x: (px + ex) * 0.5,
+                  y: (py + ey) * 0.5,
+                  z: (pz + ez) * 0.5,
+                  x0: px, y0: py, z0: pz,
+                  x1: ex, y1: ey, z1: ez,
+                  nx: Math.cos(spreadAngle),
+                  nz: Math.sin(spreadAngle),
+                  width: 5.5 + (1 - u) * 4.5,
+                  hue: greenHue,
+                  sat: greenSat,
+                  light: baseLight,
+                  frosted: isOuter && Math.random() < 0.28
+                });
+              }
+
+              // Add occasional glossy ornaments nestled near outer boughs
+              if (c === clusters && b % 3 === tier % 3 && tier < TIERS - 2 && Math.random() < 0.65) {
+                const palette = ORNAMENT_COLORS[(tier + b) % ORNAMENT_COLORS.length];
+                treeElements.push({
+                  type: "ornament",
+                  x: cosB * (r + 4),
+                  y: tierY + yDroop - 7,
+                  z: sinB * (r + 4),
+                  radius: 5.2 + (1 - u) * 2.4,
+                  color: palette.base,
+                  highlight: palette.highlight
+                });
+              }
+            }
+          }
+        }
+
+        // --- C. Climbing 3D Spiral Lights ---
+        const LIGHT_COUNT = 108;
+        const SPIRAL_TURNS = 6.2;
+
+        for (let i = 0; i < LIGHT_COUNT; i++) {
+          const t = i / (LIGHT_COUNT - 1); // 0 at bottom -> 1 at top
+          const y = FOLIAGE_START_Y - 4 + t * (FOLIAGE_TOP_Y - FOLIAGE_START_Y + 8);
+          const radius = (BASE_RADIUS * Math.pow(1 - t * 0.92, 0.92) + 14) * (1.03 - t * 0.04);
+          const angle = t * SPIRAL_TURNS * Math.PI * 2;
+          const colorObj = LIGHT_PALETTE[i % LIGHT_PALETTE.length];
+
+          const lightObj = {
+            type: "light",
+            t: t, // Normalized height along spiral (0..1)
+            x: Math.cos(angle) * radius,
+            y: y,
+            z: Math.sin(angle) * radius,
+            color: colorObj,
+            twinklePhase: Math.random() * Math.PI * 2,
+            twinkleSpeed: 3.0 + Math.random() * 4.0,
+            baseSize: 3.4 + (1 - t) * 1.1
+          };
+
+          spiralLights.push(lightObj);
+          treeElements.push(lightObj);
+        }
+      }
+
+      /* =====================================================================
+       * 5. 3D ROTATING STAR GEOMETRY (APEX OF TREE)
+       * ===================================================================== */
+      function buildStarMesh() {
+        const points = 5;
+        const outerR = 29;
+        const innerR = 12.5;
+        const depthZ = 9.5;
+
+        const frontApex = { x: 0, y: 0, z: depthZ };
+        const backApex = { x: 0, y: 0, z: -depthZ };
+        const ring = [];
+
+        for (let i = 0; i < points * 2; i++) {
+          const r = i % 2 === 0 ? outerR : innerR;
+          // Start pointing straight up (+Y)
+          const angle = Math.PI * 0.5 + (i * Math.PI) / points;
+          ring.push({
+            x: Math.cos(angle) * r,
+            y: Math.sin(angle) * r,
+            z: 0
+          });
+        }
+
+        const faces = [];
+        for (let i = 0; i < ring.length; i++) {
+          const next = (i + 1) % ring.length;
+          // Front triangular facet
+          faces.push([frontApex, ring[i], ring[next]]);
+          // Back triangular facet
+          faces.push([backApex, ring[next], ring[i]]);
+        }
+        return faces;
+      }
+
+      const starFaces = buildStarMesh();
+
+      /* =====================================================================
+       * 6. FALLING SNOW & PILING SNOWBANK HEIGHTMAP
+       * ===================================================================== */
+      const SNOWFLAKE_COUNT = 260;
+      const snowflakes = [];
+
+      const SNOW_COL_WIDTH = 3; // Heightmap resolution in CSS pixels
+      let snowCols = 0;
+      let snowHeight = new Float32Array(0);
+      let snowSparkles = [];
+
+      function initSnowbank() {
+        snowCols = Math.ceil(width / SNOW_COL_WIDTH) + 2;
+        snowHeight = new Float32Array(snowCols);
+
+        // Start with a subtle uneven winter ground layer so piling is immediately visible
+        const initialBase = Math.max(12, height * 0.022);
+        for (let i = 0; i < snowCols; i++) {
+          const xNorm = i / snowCols;
+          const gentleWave =
+            Math.sin(xNorm * Math.PI * 3.0) * 4.5 +
+            Math.cos(xNorm * Math.PI * 7.0) * 2.0;
+          snowHeight[i] = Math.max(6, initialBase + gentleWave);
+        }
+
+        // Static surface sparkle points on the snowbank
+        snowSparkles = [];
+        for (let i = 0; i < 45; i++) {
+          snowSparkles.push({
+            xNorm: Math.random(),
+            yOffsetFrac: 0.1 + Math.random() * 0.75,
+            phase: Math.random() * Math.PI * 2,
+            speed: 1.5 + Math.random() * 2.5
+          });
+        }
+      }
+
+      function createSnowflake(randomY) {
+        const layer = Math.random(); // 0 = distant small, 1 = foreground large
+        return {
+          x: Math.random() * width,
+          y: randomY ? Math.random() * height : -10 - Math.random() * 60,
+          radius: 1.2 + layer * 2.9,
+          speedY: 42 + layer * 68 + Math.random() * 22,
+          swayAmp: 12 + Math.random() * 26,
+          swayFreq: 0.6 + Math.random() * 1.4,
+          swayPhase: Math.random() * Math.PI * 2,
+          driftX: -8 + Math.random() * 24,
+          alpha: 0.45 + layer * 0.52,
+          // Larger flakes deposit slightly more snow
+          deposit: 1.15 + layer * 1.85
+        };
+      }
+
+      function initSnowflakes() {
+        snowflakes.length = 0;
+        for (let i = 0; i < SNOWFLAKE_COUNT; i++) {
+          snowflakes.push(createSnowflake(true));
+        }
+      }
+
+      function depositSnow(xPos, amount) {
+        const centerCol = Math.floor(xPos / SNOW_COL_WIDTH);
+        const spread = 6; // Soft mound radius in columns
+        const maxSnowH = Math.min(135, height * 0.175);
+
+        for (let offset = -spread; offset <= spread; offset++) {
+          const idx = centerCol + offset;
+          if (idx >= 0 && idx < snowCols) {
+            const falloff = Math.exp(-(offset * offset) / (2 * 2.6 * 2.6));
+            // Slightly favor natural drifts toward sides while keeping center balanced
+            const curH = snowHeight[idx];
+            const headroom = Math.max(0, 1 - curH / maxSnowH);
+            snowHeight[idx] += amount * falloff * (0.28 + 0.72 * headroom);
+          }
+        }
+      }
+
+      function updateSnow(dt, time) {
+        const maxSnowH = Math.min(135, height * 0.175);
+
+        // Update falling snowflakes
+        for (let i = 0; i < snowflakes.length; i++) {
+          const f = snowflakes[i];
+          f.y += f.speedY * dt;
+          f.x += (f.driftX + Math.sin(time * f.swayFreq + f.swayPhase) * f.swayAmp) * dt;
+
+          // Wrap horizontally
+          if (f.x < -12) f.x += width + 24;
+          else if (f.x > width + 12) f.x -= width + 24;
+
+          // Check collision with snowbank heightmap
+          const col = Math.max(0, Math.min(snowCols - 1, Math.floor(f.x / SNOW_COL_WIDTH)));
+          const groundY = height - snowHeight[col];
+
+          if (f.y >= groundY - f.radius * 0.4) {
+            depositSnow(f.x, f.deposit);
+            // Respawn flake at top
+            snowflakes[i] = createSnowflake(false);
+          }
+        }
+
+        // Smooth snowbank via gentle relaxation (angle-of-repose diffusion)
+        // Also gently settle/compact snow if it nears the cap so it loops gracefully
+        let avgHeight = 0;
+        for (let i = 1; i < snowCols - 1; i++) {
+          const avgNeighbor = (snowHeight[i - 1] + snowHeight[i] * 2 + snowHeight[i + 1]) * 0.25;
+          snowHeight[i] += (avgNeighbor - snowHeight[i]) * Math.min(1, dt * 8.5);
+          if (snowHeight[i] > maxSnowH) {
+            snowHeight[i] = maxSnowH;
+          }
+          avgHeight += snowHeight[i];
+        }
+        snowHeight[0] = snowHeight[1];
+        snowHeight[snowCols - 1] = snowHeight[snowCols - 2];
+
+        avgHeight /= Math.max(1, snowCols - 2);
+        // Gentle compaction once drifts are lush and high, keeping continuous motion without overflow
+        if (avgHeight > maxSnowH * 0.82) {
+          const settleRate = 1.4 * dt;
+          for (let i = 0; i < snowCols; i++) {
+            snowHeight[i] = Math.max(24, snowHeight[i] - settleRate);
+          }
+        }
+      }
+
+      /* =====================================================================
+       * 7. 3D PROJECTION & INTERACTION STATE
+       * ===================================================================== */
+      let rotY = 0;
+      const AUTO_ROTATE_SPEED = 0.36; // radians per second (slow, majestic spin)
+      let userDragVel = 0;
+      let isDragging = false;
+      let lastPointerX = 0;
+
+      // Subtle mouse/touch horizontal drag to spin the tree interactively
+      canvas.addEventListener("pointerdown", function (e) {
+        isDragging = true;
+        lastPointerX = e.clientX;
+        userDragVel = 0;
+        canvas.setPointerCapture(e.pointerId);
+      });
+
+      canvas.addEventListener("pointermove", function (e) {
+        if (!isDragging) return;
+        const dx = e.clientX - lastPointerX;
+        lastPointerX = e.clientX;
+        rotY += dx * 0.008;
+        userDragVel = dx * 0.008;
+      });
+
+      function endDrag() {
+        isDragging = false;
+      }
+      canvas.addEventListener("pointerup", endDrag);
+      canvas.addEventListener("pointercancel", endDrag);
+
+      // Project a 3D point in tree-local space to 2D canvas coordinates
+      function projectPoint(x, y, z, cosR, sinR) {
+        // Rotate around vertical Y axis
+        const rx = x * cosR - z * sinR;
+        const rz = x * sinR + z * cosR;
+
+        // Slight camera tilt looking gently down/straight at the center of the tree
+        const scaledX = rx * treeScale;
+        const scaledY = y * treeScale;
+        const scaledZ = rz * treeScale;
+
+        const depth = cameraZ - scaledZ;
+        const scale = focalLength / Math.max(80, depth);
+
+        return {
+          x: treeCenterX + scaledX * scale,
+          y: treeBaseY - scaledY * scale,
+          scale: scale,
+          z: scaledZ,
+          rx: rx,
+          rz: rz
+        };
+      }
+
+      /* =====================================================================
+       * 8. RENDERING FUNCTIONS
+       * ===================================================================== */
+      function drawNightSky(time) {
+        // Deep nocturnal sky gradient
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, height);
+        skyGrad.addColorStop(0, "#02050f");
+        skyGrad.addColorStop(0.45, "#071126");
+        skyGrad.addColorStop(0.82, "#0d1d3b");
+        skyGrad.addColorStop(1, "#13294d");
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        // Soft ambient celestial glow behind the tree
+        const glowX = treeCenterX;
+        const glowY = treeBaseY - TREE_HEIGHT * 0.52 * treeScale;
+        const glowRadius = Math.max(width, height) * 0.48;
+        const ambientGrad = ctx.createRadialGradient(glowX, glowY, 10, glowX, glowY, glowRadius);
+        ambientGrad.addColorStop(0, "rgba(38, 86, 130, 0.22)");
+        ambientGrad.addColorStop(0.45, "rgba(18, 48, 86, 0.12)");
+        ambientGrad.addColorStop(1, "rgba(2, 5, 15, 0)");
+        ctx.fillStyle = ambientGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        // Subtle twinkling background stars
+        for (let i = 0; i < bgStars.length; i++) {
+          const s = bgStars[i];
+          const twinkle = 0.55 + 0.45 * Math.sin(time * s.twinkleSpeed + s.twinklePhase);
+          const alpha = s.baseAlpha * twinkle;
+          const sx = s.xNorm * width;
+          const sy = s.yNorm * height;
+
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = s.color;
+          ctx.beginPath();
+          ctx.arc(sx, sy, s.radius, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Soft halo on brighter stars
+          if (s.radius > 1.55) {
+            ctx.globalAlpha = alpha * 0.25;
+            ctx.beginPath();
+            ctx.arc(sx, sy, s.radius * 3.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      function drawTreeGroundGlow(time) {
+        // Warm festive reflection cast by the tree onto the snow below
+        const pulse = 0.88 + 0.12 * Math.sin(time * 2.2);
+        const rx = 210 * treeScale;
+        const ry = 48 * treeScale;
+        const gy = treeBaseY + 14 * treeScale;
+
+        ctx.save();
+        ctx.translate(treeCenterX, gy);
+        ctx.scale(1, ry / rx);
+        const grad = ctx.createRadialGradient(0, 0, 5, 0, 0, rx);
+        grad.addColorStop(0, "rgba(255, 205, 110, " + (0.22 * pulse).toFixed(3) + ")");
+        grad.addColorStop(0.5, "rgba(40, 140, 100, " + (0.11 * pulse).toFixed(3) + ")");
+        grad.addColorStop(1, "rgba(10, 25, 50, 0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function draw3DTreeAndLights(time) {
+        const cosR = Math.cos(rotY);
+        const sinR = Math.sin(rotY);
+
+        // Climbing pulse wave moving from 0 (bottom) to 1.25 (top + pause)
+        const waveCycle = (time * 0.34) % 1.28;
+
+        // Pre-calculate projected z-depth for sorting back-to-front
+        const renderList = new Array(treeElements.length);
+        for (let i = 0; i < treeElements.length; i++) {
+          const el = treeElements[i];
+          const rz = el.x * sinR + el.z * cosR;
+          renderList[i] = { el: el, rz: rz };
+        }
+
+        // Painter's algorithm: draw farthest elements first (lowest rz -> highest rz)
+        renderList.sort(function (a, b) {
+          return a.rz - b.rz;
+        });
+
+        // Directional light vector (slightly front-right & above)
+        const lightX = 0.45;
+        const lightZ = 0.89;
+
+        ctx.lineCap = "round";
+
+        for (let i = 0; i < renderList.length; i++) {
+          const item = renderList[i];
+          const el = item.el;
+
+          if (el.type === "trunk") {
+            const p0 = projectPoint(el.x0, el.y0, el.z0, cosR, sinR);
+            const p1 = projectPoint(el.x1, el.y1, el.z1, cosR, sinR);
+
+            // Rotate normal for shading
+            const rnx = el.nx * cosR - el.nz * sinR;
+            const rnz = el.nx * sinR + el.nz * cosR;
+            const ndl = Math.max(0, rnx * lightX + rnz * lightZ);
+
+            const lVal = 11 + ndl * 14 + el.shadeVar * 0.35;
+            ctx.strokeStyle = "hsl(25, 42%, " + lVal.toFixed(1) + "%)";
+            ctx.lineWidth = Math.max(2, el.thickness * p0.scale * treeScale);
+            ctx.beginPath();
+            ctx.moveTo(p0.x, p0.y);
+            ctx.lineTo(p1.x, p1.y);
+            ctx.stroke();
+
+          } else if (el.type === "frond") {
+            const p0 = projectPoint(el.x0, el.y0, el.z0, cosR, sinR);
+            const p1 = projectPoint(el.x1, el.y1, el.z1, cosR, sinR);
+
+            const rnx = el.nx * cosR - el.nz * sinR;
+            const rnz = el.nx * sinR + el.nz * cosR;
+            const ndl = Math.max(0, rnx * lightX + rnz * lightZ);
+            // Depth factor: back of tree is darker, front is brighter
+            const depthBoost = Math.max(-0.5, Math.min(1, item.rz / BASE_RADIUS));
+            const lightness = Math.max(
+              6,
+              Math.min(46, el.light + ndl * 13 + depthBoost * 6)
+            );
+
+            const strokeW = Math.max(1.5, el.width * p0.scale * treeScale);
+            ctx.strokeStyle =
+              "hsl(" + el.hue.toFixed(0) + ", " + el.sat.toFixed(0) + "%, " + lightness.toFixed(1) + "%)";
+            ctx.lineWidth = strokeW;
+            ctx.beginPath();
+            ctx.moveTo(p0.x, p0.y);
+            ctx.lineTo(p1.x, p1.y);
+            ctx.stroke();
+
+            // Subtle frosty needle tip highlight on select outer fronds facing forward
+            if (el.frosted && depthBoost > -0.1) {
+              ctx.strokeStyle = "rgba(195, 232, 238, " + (0.24 + ndl * 0.25).toFixed(2) + ")";
+              ctx.lineWidth = Math.max(1, strokeW * 0.42);
+              const mx = p0.x + (p1.x - p0.x) * 0.6;
+              const my = p0.y + (p1.y - p0.y) * 0.6;
+              ctx.beginPath();
+              ctx.moveTo(mx, my);
+              ctx.lineTo(p1.x, p1.y);
+              ctx.stroke();
+            }
+
+          } else if (el.type === "ornament") {
+            const p = projectPoint(el.x, el.y, el.z, cosR, sinR);
+            const r = Math.max(2, el.radius * p.scale * treeScale);
+            const isBack = item.rz < -25;
+
+            ctx.globalAlpha = isBack ? 0.65 : 0.96;
+            const grad = ctx.createRadialGradient(
+              p.x - r * 0.32,
+              p.y - r * 0.32,
+              r * 0.1,
+              p.x,
+              p.y,
+              r
+            );
+            grad.addColorStop(0, el.highlight);
+            grad.addColorStop(0.45, el.color);
+            grad.addColorStop(1, "#120c18");
+
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+
+          } else if (el.type === "light") {
+            const p = projectPoint(el.x, el.y, el.z, cosR, sinR);
+
+            // Distance of this bulb from the climbing spiral wave
+            const distToWave = Math.abs(el.t - waveCycle);
+            const waveBoost = Math.exp(-(distToWave * distToWave) / 0.011);
+
+            // Individual organic twinkle
+            const twinkle = 0.55 + 0.45 * Math.sin(time * el.twinkleSpeed + el.twinklePhase);
+            const intensity = Math.min(1.5, 0.38 + twinkle * 0.48 + waveBoost * 0.95);
+
+            // Dim bulbs slightly when they rotate behind the tree
+            const depthVis = item.rz < 0 ? 0.52 : 1.0;
+            const finalAlpha = Math.min(1, intensity * depthVis);
+            const r = Math.max(1.6, el.baseSize * p.scale * treeScale * (0.85 + waveBoost * 0.55));
+
+            // Soft colored radial glow halo
+            const glowR = r * (3.6 + waveBoost * 3.8);
+            const glowGrad = ctx.createRadialGradient(p.x, p.y, r * 0.15, p.x, p.y, glowR);
+            glowGrad.addColorStop(0, el.color.glow + (0.85 * finalAlpha).toFixed(3) + ")");
+            glowGrad.addColorStop(0.4, el.color.glow + (0.32 * finalAlpha).toFixed(3) + ")");
+            glowGrad.addColorStop(1, el.color.glow + "0)");
+
+            ctx.fillStyle = glowGrad;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Bright bulb core
+            ctx.globalAlpha = finalAlpha;
+            ctx.fillStyle = waveBoost > 0.45 ? "#ffffff" : el.color.core;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
+        }
+
+        // Draw the glowing 3D rotating star at the top, boosted when the spiral wave arrives!
+        const starWaveHit = Math.exp(-Math.pow(waveCycle - 1.0, 2) / 0.016);
+        drawGlowing3DStar(time, starWaveHit);
+      }
+
+      function drawGlowing3DStar(time, waveSurge) {
+        const starY = TREE_HEIGHT + 6;
+        // Star spins smoothly with the tree plus a gentle extra shimmer rotation
+        const starRot = rotY * 1.45;
+        const cosS = Math.cos(starRot);
+        const sinS = Math.sin(starRot);
+
+        const centerProj = projectPoint(0, starY, 0, 1, 0);
+        const pulse = 0.88 + 0.12 * Math.sin(time * 3.4) + waveSurge * 0.42;
+
+        // 1. Multi-layered warm golden bloom behind the star
+        const outerGlowR = (68 + waveSurge * 36) * centerProj.scale * treeScale;
+        const haloGrad = ctx.createRadialGradient(
+          centerProj.x, centerProj.y, 2,
+          centerProj.x, centerProj.y, outerGlowR
+        );
+        haloGrad.addColorStop(0, "rgba(255, 250, 220, " + Math.min(1, 0.82 * pulse).toFixed(3) + ")");
+        haloGrad.addColorStop(0.28, "rgba(255, 212, 96, " + Math.min(1, 0.46 * pulse).toFixed(3) + ")");
+        haloGrad.addColorStop(0.65, "rgba(255, 175, 45, " + Math.min(1, 0.14 * pulse).toFixed(3) + ")");
+        haloGrad.addColorStop(1, "rgba(255, 160, 30, 0)");
+
+        ctx.fillStyle = haloGrad;
+        ctx.beginPath();
+        ctx.arc(centerProj.x, centerProj.y, outerGlowR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 2. Subtle rotating starlight flare rays
+        ctx.save();
+        ctx.translate(centerProj.x, centerProj.y);
+        ctx.rotate(time * 0.25);
+        const rayLen = (48 + waveSurge * 28) * centerProj.scale * treeScale;
+        ctx.strokeStyle = "rgba(255, 245, 195, " + (0.32 + waveSurge * 0.35).toFixed(2) + ")";
+        ctx.lineWidth = Math.max(1.2, 2.2 * treeScale);
+        for (let r = 0; r < 4; r++) {
+          ctx.rotate(Math.PI / 4);
+          ctx.beginPath();
+          ctx.moveTo(-rayLen, 0);
+          ctx.lineTo(rayLen, 0);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 3. Z-sorted 3D faceted star triangles
+        const projectedFaces = [];
+        for (let i = 0; i < starFaces.length; i++) {
+          const tri = starFaces[i];
+          const p0 = projectPoint(tri[0].x, starY + tri[0].y, tri[0].z, cosS, sinS);
+          const p1 = projectPoint(tri[1].x, starY + tri[1].y, tri[1].z, cosS, sinS);
+          const p2 = projectPoint(tri[2].x, starY + tri[2].y, tri[2].z, cosS, sinS);
+
+          const avgZ = (p0.z + p1.z + p2.z) / 3;
+
+          // Compute 3D face normal for crisp metallic gold shading
+          const ux = p1.rx - p0.rx, uy = tri[1].y - tri[0].y, uz = p1.rz - p0.rz;
+          const vx = p2.rx - p0.rx, vy = tri[2].y - tri[0].y, vz = p2.rz - p0.rz;
+          let nx = uy * vz - uz * vy;
+          let ny = uz * vx - ux * vz;
+          let nz = ux * vy - uy * vx;
+          const len = Math.hypot(nx, ny, nz) || 1;
+          nx /= len; ny /= len; nz /= len;
+
+          const lightDot = Math.abs(nx * 0.4 + ny * 0.55 + nz * 0.73);
+          projectedFaces.push({
+            p0: p0, p1: p1, p2: p2,
+            avgZ: avgZ,
+            shade: lightDot
+          });
+        }
+
+        projectedFaces.sort(function (a, b) {
+          return a.avgZ - b.avgZ;
+        });
+
+        for (let i = 0; i < projectedFaces.length; i++) {
+          const f = projectedFaces[i];
+          const lightness = Math.min(98, 56 + f.shade * 34 + waveSurge * 14);
+          ctx.fillStyle = "hsl(46, 100%, " + lightness.toFixed(1) + "%)";
+          ctx.strokeStyle = "rgba(255, 250, 215, 0.55)";
+          ctx.lineWidth = 0.7;
+
+          ctx.beginPath();
+          ctx.moveTo(f.p0.x, f.p0.y);
+          ctx.lineTo(f.p1.x, f.p1.y);
+          ctx.lineTo(f.p2.x, f.p2.y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+
+      function drawSnowbank(time) {
+        if (snowCols < 2) return;
+
+        // Build smooth closed polygon for the snowdrift heightmap
+        ctx.beginPath();
+        ctx.moveTo(0, height);
+        ctx.lineTo(0, height - snowHeight[0]);
+
+        for (let i = 1; i < snowCols - 1; i++) {
+          const x0 = i * SNOW_COL_WIDTH;
+          const y0 = height - snowHeight[i];
+          const x1 = (i + 1) * SNOW_COL_WIDTH;
+          const y1 = height - snowHeight[i + 1];
+          const midX = (x0 + x1) * 0.5;
+          const midY = (y0 + y1) * 0.5;
+          ctx.quadraticCurveTo(x0, y0, midX, midY);
+        }
+
+        ctx.lineTo(width, height - snowHeight[snowCols - 1]);
+        ctx.lineTo(width, height);
+        ctx.closePath();
+
+        // Moonlit snowbank gradient
+        const snowGrad = ctx.createLinearGradient(0, height - Math.min(140, height * 0.18), 0, height);
+        snowGrad.addColorStop(0, "#f2f8ff");
+        snowGrad.addColorStop(0.35, "#dcebff");
+        snowGrad.addColorStop(0.75, "#b7d1ef");
+        snowGrad.addColorStop(1, "#8eaed4");
+
+        ctx.fillStyle = snowGrad;
+        ctx.fill();
+
+        // Crisp illuminated top rim along the snow crest
+        ctx.beginPath();
+        ctx.moveTo(0, height - snowHeight[0]);
+        for (let i = 1; i < snowCols - 1; i++) {
+          const x0 = i * SNOW_COL_WIDTH;
+          const y0 = height - snowHeight[i];
+          const x1 = (i + 1) * SNOW_COL_WIDTH;
+          const y1 = height - snowHeight[i + 1];
+          ctx.quadraticCurveTo(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
+        }
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Subtle glinting sparkles on the snow surface
+        for (let i = 0; i < snowSparkles.length; i++) {
+          const sp = snowSparkles[i];
+          const sx = sp.xNorm * width;
+          const col = Math.max(0, Math.min(snowCols - 1, Math.floor(sx / SNOW_COL_WIDTH)));
+          const sh = snowHeight[col];
+          if (sh < 10) continue;
+
+          const sy = height - sh * sp.yOffsetFrac;
+          const glint = Math.pow(Math.max(0, Math.sin(time * sp.speed + sp.phase)), 6);
+          if (glint > 0.15) {
+            ctx.fillStyle = "rgba(255, 255, 255, " + (glint * 0.9).toFixed(2) + ")";
+            ctx.beginPath();
+            ctx.arc(sx, sy, 1.3 + glint * 1.1, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      function drawSnowflakes() {
+        for (let i = 0; i < snowflakes.length; i++) {
+          const f = snowflakes[i];
+          ctx.globalAlpha = f.alpha;
+
+          if (f.radius > 2.3) {
+            const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.radius * 1.4);
+            g.addColorStop(0, "#ffffff");
+            g.addColorStop(0.6, "rgba(235, 246, 255, 0.85)");
+            g.addColorStop(1, "rgba(220, 240, 255, 0)");
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.radius * 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = "#eef6ff";
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      /* =====================================================================
+       * 9. RESPONSIVE RESIZING & MAIN ANIMATION LOOP
+       * ===================================================================== */
+      function resizeCanvas() {
+        const oldSnowHeight = snowHeight;
+        const oldCols = snowCols;
+
+        width = window.innerWidth;
+        height = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        canvas.style.width = width + "px";
+        canvas.style.height = height + "px";
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        // Compute responsive 3D tree scale so it fits cleanly above the countdown on any screen
+        const usableHeight = height * 0.67;
+        const usableWidth = width * 0.82;
+        treeScale = Math.min(usableHeight / (TREE_HEIGHT + 36), usableWidth / (BASE_RADIUS * 2.25));
+        treeScale = Math.max(0.45, Math.min(1.55, treeScale));
+
+        treeCenterX = width * 0.5;
+        // Place tree base comfortably above the countdown banner and snowbank
+        treeBaseY = height * 0.815;
+        focalLength = Math.max(520, Math.min(920, height * 0.95));
+        cameraZ = 660;
+
+        // Preserve existing snowbank silhouette across resize when possible
+        const newCols = Math.ceil(width / SNOW_COL_WIDTH) + 2;
+        if (oldCols > 2 && oldSnowHeight.length > 0) {
+          const resampled = new Float32Array(newCols);
+          for (let i = 0; i < newCols; i++) {
+            const srcIdx = Math.min(oldCols - 1, Math.floor((i / newCols) * oldCols));
+            resampled[i] = oldSnowHeight[srcIdx];
+          }
+          snowCols = newCols;
+          snowHeight = resampled;
+        } else {
+          initSnowbank();
+        }
+      }
+
+      let lastFrameTime = 0;
+
+      function animate(timestamp) {
+        if (!lastFrameTime) lastFrameTime = timestamp;
+        // Clamp delta time to prevent jumps if tab was backgrounded
+        const dt = Math.min(0.05, (timestamp - lastFrameTime) / 1000);
+        lastFrameTime = timestamp;
+        const timeSec = timestamp * 0.001;
+
+        // Smooth continuous 3D Y-axis rotation (with gentle momentum after optional drag)
+        if (!isDragging) {
+          rotY += AUTO_ROTATE_SPEED * dt + userDragVel;
+          userDragVel *= Math.pow(0.05, dt);
+        }
+
+        // Advance falling snow and snowdrift accumulation
+        updateSnow(dt, timeSec);
+
+        // Render scene layers back-to-front
+        drawNightSky(timeSec);
+        drawTreeGroundGlow(timeSec);
+        draw3DTreeAndLights(timeSec);
+        drawSnowbank(timeSec);
+        drawSnowflakes();
+
+        requestAnimationFrame(animate);
+      }
+
+      /* =====================================================================
+       * 10. INITIALIZATION ON WINDOW LOAD
+       * ===================================================================== */
+      window.addEventListener("resize", resizeCanvas);
+
+      window.onload = function () {
+        updateCountdown();
+        // Refresh countdown every minute in case the page stays open past midnight
+        setInterval(updateCountdown, 60000);
+
+        initBgStars();
+        buildTreeGeometry();
+        resizeCanvas();
+        initSnowflakes();
+
+        requestAnimationFrame(animate);
+      };
+    })();
+  </script>
+</body>
+</html>

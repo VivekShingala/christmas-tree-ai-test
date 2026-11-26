@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Four AIs built a Christmas tree</title>
+<meta name="description" content="One prompt, four AIs, one try each: Claude, GPT, Gemini and DeepSeek. See all four Christmas trees running live, and get the prompt.">
+<style>
+  :root { --bg: #131417; --card: #1b1d22; --line: #2c2f36; --text: #f2f2f2; --muted: #9a9da5; --accent: #E8A35A; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: "Helvetica Neue", -apple-system, Arial, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 28px 16px 48px; }
+  .label { color: var(--accent); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; font-size: 13px; }
+  h1 { font-size: clamp(26px, 6vw, 40px); margin: 8px 0 14px; line-height: 1.1; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 18px; }
+  .btn { display: inline-block; padding: 12px 16px; border-radius: 10px; font-weight: 700; text-decoration: none; font-size: 15px; }
+  .btn.primary { background: var(--accent); color: #131417; }
+  .btn.ghost { border: 1px solid var(--line); color: var(--text); }
+  .prompt { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; color: var(--muted); line-height: 1.5; font-size: 15px; }
+  .prompt b { color: var(--text); display: block; margin-bottom: 6px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 20px; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  iframe { display: block; width: 100%; aspect-ratio: 1 / 1; border: 0; background: #000; }
+  figcaption { padding: 10px 14px; font-weight: 700; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  figcaption span { color: var(--muted); font-weight: 400; font-size: 14px; }
+  figcaption a { color: var(--accent); font-weight: 400; font-size: 14px; }
+  .note { color: var(--muted); font-size: 14px; margin-top: 18px; line-height: 1.55; }
+  .note a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <div class="label">Same prompt · one try each · 26 Nov 2026</div>
+  <h1>Four AIs built a Christmas tree</h1>
+  <div class="actions">
+    <a class="btn primary" href="christmas-tree-blind-test.zip" download>Download all the files (zip)</a>
+    <a class="btn ghost" href="prompt.txt">Just the prompt</a>
+  </div>
+  <div class="prompt"><b>The prompt</b>Create a single HTML file, with no external libraries or images, that shows an animated Christmas tree at night. Draw the tree with code and make it slowly turn in 3D. Coloured lights twinkle in a spiral that climbs from the bottom to a glowing star on top. Snow falls and piles up at the bottom, so you can see it grow within a few seconds. Under the tree, show in large, easy-to-read text how many days are left until 25 December. Keep it running in a loop.</div>
+  <div class="grid">
+    <figure><iframe src="claude-opus-5-5.html" title="Claude Opus 5.5" loading="lazy"></iframe>
+      <figcaption>Claude Opus 5.5 <span>claude.ai · <a href="claude-opus-5-5.html">full screen</a></span></figcaption></figure>
+    <figure><iframe src="gpt-6-2-astra.html" title="GPT-6.2 Astra" loading="lazy"></iframe>
+      <figcaption>GPT-6.2 Astra <span>Codex app · <a href="gpt-6-2-astra.html">full screen</a></span></figcaption></figure>
+    <figure><iframe src="gemini-neon.html" title="Gemini Neon" loading="lazy"></iframe>
+      <figcaption>Gemini Neon <span>Gemini app · <a href="gemini-neon.html">full screen</a></span></figcaption></figure>
+    <figure><iframe src="deepseek.html" title="DeepSeek" loading="lazy"></iframe>
+      <figcaption>DeepSeek <span>chat.deepseek.com · <a href="deepseek.html">full screen</a></span></figcaption></figure>
+  </div>
+  <p class="note">Each tree is exactly what the AI produced: a new chat, the prompt pasted once, no edits, no second tries.
+  Codex can test its own code before answering, and DeepSeek had web search on; the other two were plain chats.
+  The countdown is live, so it shows today's number.</p>
+  <p class="note">Try the prompt yourself and tell me what you got. From
+  <a href="https://www.youtube.com/@VivekShingalaAI">Vivek Shingala | AI Automation</a> on YouTube.</p>
+</main>
+</body>
+</html>
